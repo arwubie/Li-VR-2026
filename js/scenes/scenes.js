@@ -29,6 +29,7 @@ export default () => {
          { name: "hw7-living-music-box", path: "./hw7-living-music-box.js", public: true },
          { name: "hw8-music-box-duet", path: "./hw8-music-box-duet.js", public: true },
          { name: "hw9-spatial-literature", path: "./hw9-spatial-literature.js", public: true },
+         { name: "hw11-room", path: "./hw11-room.js", public: true },
          { name: "widgets"    , path: "./widgets.js"    , public: true },
          { name: "minime"     , path: "./minime.js"     , public: true },
          { name: "kbdEvents"  , path: "./kbdEvents.js"  , public: true },

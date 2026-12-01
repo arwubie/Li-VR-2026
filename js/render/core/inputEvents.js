@@ -8,6 +8,10 @@ let isDebug = false;
 let now = () => Date.now() / 1000;  // THE CURRENT TIME IN SECONDS
 
 export function InputEvents() {
+   // Scenes with their own explicit alignment controls can opt out of legacy
+   // world dragging, boundary/mesh auto-restore and multi-user origin pairing.
+   // Other course scenes retain the existing behavior by default.
+   this.worldAlignmentEnabled = true;
    this.onMove    = hand => { if (isDebug) console.log('onMove' , hand); }
    this.onClick   = hand => { if (isDebug) console.log('onClick', hand); }
    this.onPress   = hand => { if (isDebug) console.log('onPress', hand); }
@@ -111,6 +115,15 @@ export function InputEvents() {
             this.onDrag(hand, now() - handInfo[hand].pressTime);
          else
             this.onMove(hand);
+
+      if (!this.worldAlignmentEnabled) {
+         P = undefined;
+         y = undefined;
+         altPressed = false;
+         prevIsHoldingBothAlts = false;
+         setWorldCoords(worldCoords);
+         return;
+      }
 
       // IF ONLY ONE HAND IS ALT-PRESSING, DRAG THE WORLD ORIGIN
 

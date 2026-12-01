@@ -1077,6 +1077,8 @@ window.testObjSync = function (id) {
 };
 
 function onSelectStart(ev) {
+    // Resume scene audio within the native XR user gesture, before async loading.
+    window.inputEvents?.onXRSelectStart?.(ev);
     let refSpace = ev.frame.session.isImmersive
         ? inputController.referenceSpace
         : inlineViewerHelper.referenceSpace;
