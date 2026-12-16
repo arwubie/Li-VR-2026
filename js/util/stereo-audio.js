@@ -1,4 +1,4 @@
-let audioContext = new (window.AudioContext || window.webkitAudioContext)();
+let audioContext = window.onlyScene === 'final-goldberg' ? null : new (window.AudioContext || window.webkitAudioContext)();
 let stereoAudioSource = null;
 
 export async function loadStereoSound(url, bufferSetter) {

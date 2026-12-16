@@ -136,7 +136,7 @@ export class InlineViewerHelper {
       if (event.buttons & 1) {
         if(window.interactMode == 0) this.rotateView(event.movementX, event.movementY);
       }
-      if (window.webrtc_start != undefined) {
+      if (window.currentName !== 'final-goldberg' && window.onlyScene !== 'final-goldberg' && window.webrtc_start != undefined) {
         window.webrtc_start();
       }
     });

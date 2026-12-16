@@ -67,6 +67,7 @@ import { scenesSetup } from "/js/handle_scenes.js";
 
 // XR globals.
 let xrButton = null;
+let immersiveMode = "immersive-ar";
 let xrImmersiveRefSpace = null;
 export let inlineViewerHelper = null;
 let inputController = null;
@@ -286,9 +287,9 @@ function initWebcam() {
 }
 
 let recognition = null;
+const isGoldberg = () => window.onlyScene === 'final-goldberg' || window.currentName === 'final-goldberg';
 function initWebSpeech() {
-    // if (! isSpeechRecognitionEnabled)
-    //    return;
+    if (isGoldberg() || recognition || !window.isSpeechRecognitionEnabled) return;
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SpeechRecognition) {
@@ -313,11 +314,12 @@ function initWebSpeech() {
         }
 
         recognition.onend =  function() {
-           //console.log('Speech recognition has stopped. Starting again ...');
-            recognition.start();
+            recognition = null;
         }
 
         recognition.onerror = function(event) {
+           if (event.error === 'not-allowed' || event.error === 'service-not-allowed')
+               window.isSpeechRecognitionEnabled = false;
            // console.log('Speech recognition error detected: ' + event.error);
            // console.log('Additional information: ' + event.message);
         }
@@ -336,12 +338,18 @@ export function initXR() {
     global.setXREntry(xrButton);
     let pending = null;
     if (navigator.xr) {
-        pending = navigator.xr.isSessionSupported("immersive-ar").then((supported) => {
+        pending = navigator.xr.isSessionSupported("immersive-ar").catch(() => false).then(async (supported) => {
+            if (!supported && await navigator.xr.isSessionSupported("immersive-vr").catch(() => false)) {
+                immersiveMode = "immersive-vr";
+                xrButton.options.textEnterXRTitle = "ENTER VR";
+                xrButton.options.textExitXRTitle = "EXIT VR";
+                supported = true;
+            }
             console.log("immersive-vr supported:[" + supported + "]");
             xrButton.enabled = supported;
             window.vr = supported;
             window.avatars[window.playerid].vr = window.vr;
-            handTrackerInit();
+            if (window.onlyScene !== "final-goldberg") handTrackerInit();
             global.setIsImmersive(supported);
             initWebSpeech();
             navigator.xr.requestSession("inline").then(onSessionStarted);
@@ -355,7 +363,7 @@ export function initXR() {
 
 
     } else {
-        handTrackerInit();
+        if (window.onlyScene !== "final-goldberg") handTrackerInit();
         initWebSpeech();
         console.warn("navigator.xr unavailable");
     }
@@ -488,7 +496,8 @@ function initGL() {
     const glConfig = {
         xrCompatible: true,
         webgl2: true,
-        alpha : false,
+        // immersive-ar needs an alpha channel to reveal the real environment.
+        alpha : true,
         depth : true,
         // enable when stencil buffer required
         //stencil : true,
@@ -583,7 +592,7 @@ function onRequestSession() {
         return xrSession.end().then(onRequestSession);
     }
     return navigator.xr
-        .requestSession("immersive-ar", {
+        .requestSession(immersiveMode, {
             requiredFeatures: ["local-floor"],
             optionalFeatures: ["hand-tracking", "layers", "mesh-detection", "depth-sensing", "shared", "gaze-tracking"],
         })
@@ -629,6 +638,7 @@ async function onSessionStarted(session) {
     session.addEventListener("selectstart", onSelectStart);
     session.addEventListener("selectend", onSelectEnd);
     session.addEventListener("select", (ev) => {
+        if (isGoldberg()) return;
         let refSpace = ev.frame.session.isImmersive
             ? inputController.referenceSpace
             : inlineViewerHelper.referenceSpace;
@@ -638,7 +648,7 @@ async function onSessionStarted(session) {
     initGL();
     initHands();
     //initAudioVolume();
-    initWebcam();
+    if (window.onlyScene !== "final-goldberg") initWebcam();
     await scenesSetup();
     // scene.inputRenderer.useProfileControllerMeshes(session);
 
@@ -1077,6 +1087,8 @@ window.testObjSync = function (id) {
 };
 
 function onSelectStart(ev) {
+    // Goldberg uses Clay's hand/controller events exclusively.
+    if (isGoldberg()) return;
     // Resume scene audio within the native XR user gesture, before async loading.
     window.inputEvents?.onXRSelectStart?.(ev);
     let refSpace = ev.frame.session.isImmersive
@@ -1089,6 +1101,7 @@ function onSelectStart(ev) {
 // that the objects are not dragged any further after the user releases
 // the trigger.
 function onSelectEnd(ev) {
+    if (isGoldberg()) return;
     // for (let source of audioSources) {
     //     if (source.draggingInput === ev.inputSource) {
     //         source.draggingInput = undefined;
@@ -1108,8 +1121,11 @@ function onSelectEnd(ev) {
 
 function onXRFrame(t, frame) {
 
-    if (! window.SpeechRecognition && isSpeechRecognitionEnabled)
-       initWebSpeech();
+    if (recognition && (isGoldberg() || !window.isSpeechRecognitionEnabled)) {
+        recognition.onend = null;
+        recognition.abort();
+        recognition = null;
+    } else if (!recognition && window.isSpeechRecognitionEnabled && !isGoldberg()) initWebSpeech();
 
     time = t / 1000;
     let session = frame.session;
@@ -1174,6 +1190,11 @@ function onXRFrame(t, frame) {
     // send to the server if changes
     // if (window.playerid) {
     const thisAvatar = window.avatars[window.playerid];
+    // A disconnected left controller no longer publishes a neutral axis sample.
+    if (isGoldberg() && session.isImmersive) {
+        joyStickState.left.x = 0;
+        joyStickState.left.y = 0;
+    }
     for (let source of session.inputSources) {
         if (source.handedness && source.gamepad) {
             updateController(thisAvatar, {
@@ -1191,13 +1212,17 @@ function onXRFrame(t, frame) {
         inlineViewerHelper.update(deltaTime);
     }
 */
+    const passthrough = window.finalMixedReality && session.isImmersive && session.environmentBlendMode !== 'opaque';
+    if (window.currentName === "final-goldberg") gl.clearColor(.028, .062, .094, 1);
+    else gl.clearColor(0, 0, 0, passthrough ? 0 : 1);
+    window.finalXRBlendMode = session.isImmersive ? session.environmentBlendMode : null;
     global.scene().drawXRFrame(frame, pose, time);
 
-    if (pose && resonance) {
+    if (!isGoldberg() && pose && resonance) {
         resonance.setListenerFromMatrix({ elements: pose.transform.matrix });
     }
 
-    if (pose && resonanceScene) {
+    if (!isGoldberg() && pose && resonanceScene) {
         resonanceScene.setListenerFromMatrix({ elements: pose.transform.matrix });
     }
 

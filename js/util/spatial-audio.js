@@ -1,11 +1,11 @@
 // Spatial Audio Wrapper
 
-let audioContext = new AudioContext();
+let audioContext = window.onlyScene === 'final-goldberg' ? null : new AudioContext();
 
 export let resonanceScene;
 let resonanceSources = [];
 
-if (window.ResonanceAudio) {
+if (audioContext && window.ResonanceAudio) {
     resonanceScene = new ResonanceAudio(audioContext);
     resonanceScene.output.connect(audioContext.destination);
 }

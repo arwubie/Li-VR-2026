@@ -3,6 +3,7 @@ export default () => {
       enableSceneReloading: true,
       scenes: [
          { name: "simple"      , path: "./simple.js"      , public: true },
+         { name: "final-goldberg", path: "./final-goldberg.js", public: true },
          { name: "shapes"      , path: "./shapes.js"      , public: true },
          { name: "jointed"     , path: "./jointed.js"     , public: true },
          { name: "interact"    , path: "./interact.js"    , public: true },
@@ -30,6 +31,9 @@ export default () => {
          { name: "hw8-music-box-duet", path: "./hw8-music-box-duet.js", public: true },
          { name: "hw9-spatial-literature", path: "./hw9-spatial-literature.js", public: true },
          { name: "hw11-room", path: "./hw11-room.js", public: true },
+         { name: "final-point-cloud", path: "./final-point-cloud.js", public: true },
+         { name: "final-gaussian", path: "./final-gaussian.js", public: true },
+         { name: "final-chrono-anchor", path: "./final-chrono-anchor.js", public: true },
          { name: "widgets"    , path: "./widgets.js"    , public: true },
          { name: "minime"     , path: "./minime.js"     , public: true },
          { name: "kbdEvents"  , path: "./kbdEvents.js"  , public: true },

@@ -21,7 +21,7 @@ var ttDgram = require('dgram');
 var ttServer = ttDgram.createSocket('udp4');
 ttServer.on('listening', function () { });
 ttServer.on('message', function (message, remote) { ttData.push(message); });
-ttServer.bind(9090, '127.0.0.1');
+ttServer.bind(Number(process.env.TT_PORT || 9090), '127.0.0.1');
 ttData = [];
 
 
@@ -61,6 +61,15 @@ var port = process.argv[2] || 8000;
 var wsPort = process.argv[3] || 22346;
 
 // serve static files from main directory
+// The vendored send module reads res._headers on conditional GETs. Node 25
+// removed that property. Serve a full response on those runtimes instead.
+app.use(function(req, res, next) {
+   if (!('_headers' in res) && (req.method === 'GET' || req.method === 'HEAD')) {
+      delete req.headers['if-modified-since'];
+      delete req.headers['if-none-match'];
+   }
+   next();
+});
 app.use(express.static("./", {
    // The legacy MIME table predates .mjs; browsers require a JavaScript MIME type.
    setHeaders: function(res, filePath) {
@@ -366,7 +375,14 @@ try {
       }
    };
 
-   wss.on("connection", function(ws) {
+   wss.on("connection", function(ws, request) {
+      const workshop = (request?.url || ws.upgradeReq?.url || "").match(/^\/goldberg\/([a-zA-Z0-9_-]{1,32})$/);
+      if (workshop) {
+         import('./goldberg.mjs').then(({ join }) => {
+            if (ws.readyState === 1) join(ws, workshop[1]);
+         }).catch(err => { console.error(err); ws.close(1011); });
+         return;
+      }
 
       ws.index = websockets.length;
       for (let n = 0 ; n < websockets.length ; n++)

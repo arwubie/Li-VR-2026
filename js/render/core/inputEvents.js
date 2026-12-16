@@ -69,7 +69,9 @@ export function InputEvents() {
          let duration = now() - handInfo[hand].pressTime;
          handInfo[hand].pressTime = -1;
          this.onRelease(hand, duration);
-         if (duration < 0.5 && cg.distance(handInfo[hand].pressPos, pos[hand]) < .03)
+         // A trigger release can coincide with loss of the tracked hand.
+         if (duration < 0.5 && handInfo[hand].pressPos && pos[hand] &&
+             cg.distance(handInfo[hand].pressPos, pos[hand]) < .03)
             this.onClick(hand);
       }
 

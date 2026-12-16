@@ -15,7 +15,7 @@ let pauseTexture = new UrlTexture('./media/textures/pause-button.png');
 // const AudioContext = window.AudioContext || window.webkitAudioContext;
 
 // Audio scene globals
-let audioContext = new AudioContext();
+let audioContext = window.onlyScene === 'final-goldberg' ? null : new AudioContext();
 
 export let resonance;
 let resonanceSource;
@@ -23,7 +23,7 @@ let resonanceSource02;
 let resonanceSource03;
 let resonanceSource04;
 
-if (window.ResonanceAudio) {
+if (audioContext && window.ResonanceAudio) {
    resonance = new ResonanceAudio(audioContext);
    resonance.output.connect(audioContext.destination);
    resonanceSource = resonance.createSource();
@@ -193,7 +193,7 @@ export let stereo = new Gltf2Node({ url: './media/gltf/stereo/stereo.gltf' });
 // FIXME: Temporary fix to initialize for cloning.
 stereo.visible = false;
 
-audioContext.suspend();
+audioContext?.suspend();
 
 // Room Acoustic Simulation
 // Units: Meter
@@ -351,7 +351,7 @@ function playAudio() {
 }
 
 export function pauseAudio() {
-    if (audioContext.state == 'suspended')
+    if (!audioContext || audioContext.state == 'suspended')
         return;
 
     for (let source of audioSources) {
