@@ -4,6 +4,7 @@ import { label, handPoint, handRay, localHead, ownInput } from '../util/final-pr
 import {
   PARTS,
   paths,
+  tiles,
   example,
   build,
   resetMachine,
@@ -17,9 +18,20 @@ import {
   dist,
   DT,
 } from '../util/goldberg-machine.mjs';
-import { Workshop, validLayout } from '../util/goldberg-room.mjs';
-import { controls, tray, adjustKey, immersive } from '../util/goldberg-controls.mjs';
-import { stage, drawMachine, brush, trace, clear, remove } from '../util/goldberg-view.mjs';
+import { Workshop, validLayout, levels, lockedPart, stock, outcome } from '../util/goldberg-room.mjs';
+import { controls, tray, adjustKey, immersive, groups } from '../util/goldberg-controls.mjs';
+import {
+  challengeView,
+  assistView,
+  playerTint,
+  stage,
+  drawMachine,
+  brush,
+  trace,
+  clear,
+  remove,
+} from '../util/goldberg-view.mjs';
+import { stations } from '../util/goldberg-showcase.mjs';
 import { segmentFrame } from '../util/goldberg-physics.mjs';
 
 export const reloadOnFocus = false;
@@ -97,6 +109,61 @@ export const init = async (model) => {
     },
     beforePresent,
     table = cg.mIdentity();
+  let serverResult = null,
+    level = '',
+    votes = [],
+    result = null,
+    inventory = null,
+    lock = 'free',
+    snap = true,
+    predict = true,
+    guide = false;
+  const decor = world.add(),
+    assist = assistView(world);
+  const demoRoot = world.add(),
+    demoStations = new Map();
+  const workshopNodes = [machine, preview, handles, trail, others, bench, decor, target, tip];
+  let showcase = false,
+    demoPart = '',
+    demoTime = 0,
+    savedGroup = 0;
+  let marks = null,
+    guideParts = [],
+    markKey = '',
+    forecast = null,
+    lastForecast = -Infinity;
+  const fetchLocal = (key) => {
+    try {
+      return JSON.parse(localStorage.getItem(key));
+    } catch {
+      return null;
+    }
+  };
+  const slotKey = (i) => SAVE + '-slot-' + i;
+  const slots = [0, 1, 2].map((i) => {
+    const p = fetchLocal(slotKey(i));
+    return validLayout(p) ? p.length : null;
+  });
+  const best = {};
+  for (const id of Object.keys(levels))
+    best[id] = clamp(Number(fetchLocal(SAVE + '-stars-' + id)) || 0, 0, 3);
+  function decorations() {
+    if (!level && !Object.values(locks).some((id) => id !== who)) {
+      if (markKey !== 'solo') {
+        clear(decor);
+        markKey = 'solo';
+        guideParts = [];
+      }
+      return;
+    }
+    const key = JSON.stringify([version, level, playing, present, guide, tool, locks, who]);
+    if (key === markKey) return;
+    markKey = key;
+    guideParts =
+      level && guide && !playing && !present ? levels[level].guides.filter((s) => s.material === tool) : [];
+    marks = challengeView(decor, level, parts, guideParts, locks, who);
+    if (playing || present) marks.move(0, -20, 0).scale(0.0001);
+  }
   const ui = controls(action),
     palette = tray(model, cg, label, localHead, handPoint, handRay, action);
   // Keep other course scenes' media settings intact across scene switches.
@@ -108,23 +175,65 @@ export const init = async (model) => {
     until = performance.now() + duration;
   };
   function report() {
+    decorations();
+    const voted = votes.includes(who),
+      num = Object.keys(peers).length;
+    const runLabel =
+      level && num > 1 ? (voted ? 'Unready' : 'Ready') + ' ' + votes.length + '/' + num : 'Run';
+    const available =
+      inventory && draft && !draft.original ? stock(level, [...parts, draft.part]) : inventory;
+    const host = !online || Object.keys(peers)[0] === who;
     const count = parts.length - 1,
       people = Object.entries(peers)
-        .map(([id, device]) => id + ' ' + device)
+        .map(([id, device]) => id + ' ' + device + (votes.includes(id) ? ' ready' : ''))
         .join(' · ');
     const data = {
       ...camera,
+      showcase,
+      demoPart,
+      level,
+      voted,
+      host,
+      runLabel,
+      result,
+      lock,
+      snap,
+      predict,
+      guide,
+      stock: available,
+      best,
+      slots,
+      extra: JSON.stringify([
+        showcase,
+        demoPart,
+        level,
+        voted,
+        host,
+        runLabel,
+        result,
+        lock,
+        snap,
+        predict,
+        guide,
+        available,
+        best,
+        slots,
+      ]),
       menu,
       group,
-      tool,
-      selected: selected(),
+      tool: showcase ? demoPart : tool,
+      selected: showcase ? null : selected(),
       playing,
       present,
       mode,
       room: online ? room : '',
       count,
       inspect,
-      confirm: confirm === 'machine' ? 'Example' : confirm,
+      confirm: confirm.startsWith('slot')
+        ? menu + ' ' + (Number(confirm.at(-1)) + 1)
+        : levels[confirm]?.name ||
+          levels[confirm.slice(7)]?.name ||
+          (confirm === 'machine' ? 'Example' : confirm),
       peers: online ? (ready ? people : 'Connecting') : 'Solo',
     };
     const hint =
@@ -140,7 +249,7 @@ export const init = async (model) => {
         ? room + ' / ' + people.replaceAll(' · ', ' + ')
         : 'Left stick: walk / Hold left: tools';
     data.feedback = !ready
-      ? 'Connecting / Workshop to leave'
+      ? 'Connecting / Room to leave'
       : confirm
       ? ''
       : until > performance.now()
@@ -152,6 +261,23 @@ export const init = async (model) => {
         's / ' +
         (m.events.at(-1)?.type || 'Marble')
       : hint;
+    const summary = level ? levels[level].name + ' / ' + levels[level].task : '';
+    if (menu === 'room' && ready)
+      data.feedback = online ? room + ' / ' + people.replaceAll(' · ', ' + ') : 'Solo / VR room is studio';
+    else if (result) data.feedback = result.message;
+    else if (level && !playing && ready && until <= performance.now()) {
+      data.feedback =
+        menu === 'parts'
+          ? levels[level].task
+          : guideParts.length
+          ? 'Guide: green to gold / tap single dots'
+          : (available[tool] != null ? PARTS[tool] + ' x' + available[tool] + ' / ' : '') +
+            levels[level].task;
+    }
+    const demoStatus = demoPart
+      ? PARTS[demoPart] + ' / Replay to repeat'
+      : 'Parts demo / Choose a part to run';
+    if (showcase) data.feedback = demoStatus;
     ui.render(data);
     palette.render(data);
     if (immersive()) return;
@@ -178,12 +304,67 @@ export const init = async (model) => {
       : tool === 'lever'
       ? 'Hit the red end to lift the gold end'
       : 'Click to place ' + PARTS[tool];
+    if (!level && !playing && !count && tool === 'wood')
+      text = 'Draw a track or open Workshop for challenges and an example';
+    if (level && !playing)
+      text =
+        summary +
+        '  ·  ' +
+        (guideParts.length ? 'Guide: draw green to gold or place on green' : levels[level].bonus);
     if (!ready) text = 'Connecting to ' + room + ' · Check the server or leave room';
     if (until > performance.now() && (!playing || note.startsWith('Partner'))) text = note;
-    ui.status(text + '  ·  ' + count + ' 笔');
+    ui.status(showcase ? demoStatus : text + (level ? '' : '  ·  ' + count + ' parts'));
+  }
+  function showDemoPage() {
+    clear(demoRoot);
+    stage(demoRoot.add().scale(1.26, 1, 1));
+    demoStations.clear();
+    demoPart = '';
+    demoTime = 0;
+    if (menu !== 'parts') return;
+    const shelf = groups[group];
+    shelf.forEach((id, i) => {
+      const center = (i - (shelf.length - 1) / 2) * 0.94;
+      const station = demoRoot.add().move(center, 0.462, -1.67).scale(0.72).move(0, -0.462, 1.8);
+      const simulation = build(stations[id]);
+      demoStations.set(id, { simulation, draw: drawMachine(station, simulation, true) });
+      label(demoRoot, PARTS[id], [center, 0.49, -1.09], 0.02).dull().flag('uTransparentTexture');
+    });
+  }
+  function demoAction(key) {
+    if (key === 'exitShowcase' || key === 'select') {
+      showcase = false;
+      demoPart = '';
+      demoStations.clear();
+      clear(demoRoot);
+      for (const node of workshopNodes) node.identity();
+      target.move(0, -20, 0);
+      tip.move(0, -20, 0);
+      group = savedGroup;
+      menu = 'work';
+    } else if (key === 'parts' || key === 'prev' || key === 'next' || key.startsWith('family')) {
+      if (key === 'next' || key === 'prev') group = (group + (key === 'next' ? 1 : 3)) % groups.length;
+      if (key.startsWith('family')) group = Number(key.at(-1));
+      menu = 'parts';
+      showDemoPage();
+    } else {
+      const id = ['demoReplay', 'launch'].includes(key) ? demoPart : key;
+      const station = demoStations.get(id);
+      if (!station) return;
+      if (demoPart && demoPart !== id) {
+        const last = demoStations.get(demoPart);
+        resetMachine(last.simulation);
+        last.draw();
+      }
+      demoPart = id;
+      demoTime = 0;
+      resetMachine(station.simulation);
+      station.draw();
+    }
+    report();
   }
   function redraw() {
-    m = build(parts);
+    m = build(parts, level);
     refresh = drawMachine(machine, m, true);
     if (draft?.original) drawMachine(machine, build(parts.filter((s) => s.id !== draft.part.id)));
     selection();
@@ -203,7 +384,21 @@ export const init = async (model) => {
       .color(0.33, 1, 0.79);
   }
   function apply(state) {
-    const changed = state.version !== version || !ready;
+    const switching = (state.level || '') !== level || !ready;
+    const changed = state.version !== version || switching;
+    level = state.level || '';
+    votes = state.votes || [];
+    serverResult = state.result || null;
+    inventory = stock(level, state.parts);
+    if (switching) {
+      markKey = '';
+      guide = false;
+      lock = 'free';
+      confirm = '';
+      menu = '';
+      selectedId = '';
+      tool = level ? Object.keys(inventory)[0] : 'wood';
+    }
     ready = true;
     version = state.version;
     parts = state.parts;
@@ -215,10 +410,15 @@ export const init = async (model) => {
         remote.delete(id);
       }
     if (draft && locks[draft.part.id] && locks[draft.part.id] !== who) cancel(false);
+    if (inventory && tool !== 'select' && !Object.hasOwn(inventory, tool)) tool = Object.keys(inventory)[0];
     if (!selected()) selectedId = '';
     const running = state.tick !== null;
     if (running !== playing || changed) {
       inspect = false;
+      result = null;
+      forecast = null;
+      assist.show(null);
+      if (running !== playing) confirm = '';
       clear(trail);
       playing = running;
       remoteTick = state.tick || 0;
@@ -253,7 +453,7 @@ export const init = async (model) => {
       notice(error);
       redraw();
     }
-    if (!error && solo.version !== version)
+    if (!error && !solo.level && solo.version !== version)
       try {
         localStorage.setItem(SAVE, JSON.stringify(solo.parts));
       } catch {
@@ -285,12 +485,24 @@ export const init = async (model) => {
       }
       if (data.type === 'state') {
         clearTimeout(timeout);
+        if (!Array.isArray(data.votes)) {
+          action('join');
+          notice('Server needs restart for challenges', 6000);
+          report();
+          return;
+        }
         apply(data);
       }
       if (data.type === 'tick') {
         remoteTick = data.tick;
+        serverResult = data.result || null;
       }
       if (data.type === 'error') {
+        if (playing) {
+          notice(data.message);
+          report();
+          return;
+        }
         pending = false;
         clear(preview);
         cancel(false);
@@ -302,13 +514,14 @@ export const init = async (model) => {
         const id = data.who;
         if (!remote.has(id)) remote.set(id, { root: others.add() });
         const peer = remote.get(id);
+        const tint = playerTint(id);
         clear(peer.root);
         peer.part = data.part;
         peer.time = performance.now();
         if (data.part) drawMachine(peer.root.add().opacity(0.5), build([data.part]));
         if (data.p) {
-          peer.root.add('sphere').move(data.p).scale(0.013).color(1, 0.65, 0.18);
-          label(peer.root, id, add(data.p, [0, 0.054, 0]), 0.012, [1, 0.8, 0.4]);
+          peer.root.add('sphere').move(data.p).scale(0.013).color(tint);
+          label(peer.root, id, add(data.p, [0, 0.054, 0]), 0.012, tint);
         }
       }
     };
@@ -338,6 +551,9 @@ export const init = async (model) => {
   function cancel(release = true) {
     if (!draft) return;
     draft = null;
+    assist.grid(null);
+    forecast = null;
+    assist.show(null);
     clear(preview);
     redraw();
     if (release) send({ type: 'cancel' });
@@ -353,6 +569,20 @@ export const init = async (model) => {
     selection();
   }
   function action(key, value) {
+    if (showcase) {
+      demoAction(key);
+      return;
+    }
+    if (key === 'showcase' && !online && !playing && !draft) {
+      showcase = true;
+      savedGroup = group;
+      group = 0;
+      menu = '';
+      for (const node of workshopNodes) node.identity().move(0, -100, 0);
+      showDemoPage();
+      report();
+      return;
+    }
     if (key === 'join' || key === 'studio') {
       if (draft || playing) return;
       const code = online
@@ -392,6 +622,9 @@ export const init = async (model) => {
       return;
     }
     if (key === 'present') {
+      if (draft) cancel();
+      selectedId = '';
+      selection();
       present = !present;
       document.body.classList?.toggle('present', present);
       if (present) {
@@ -416,8 +649,13 @@ export const init = async (model) => {
       }
       return;
     }
-    if (key === 'work') {
-      menu = menu === 'work' ? '' : 'work';
+    if (key === 'nextLevel' && result?.won) {
+      send({ type: 'preset', name: { chain: 'wall', wall: 'double', double: 'sandbox' }[level] });
+      return;
+    }
+    if (['work', 'tools', 'levels', 'answers', 'room', 'save', 'load'].includes(key) && !playing && !draft) {
+      confirm = '';
+      menu = menu === key ? '' : key;
       report();
       return;
     }
@@ -432,27 +670,92 @@ export const init = async (model) => {
       send({ type: 'undo' });
       return;
     }
-    if (['machine', 'clear'].includes(key)) {
-      if ((parts.length > 1 || online) && (confirm !== key || performance.now() > confirmTime)) {
+    if (['free', 'vertical', 'horizontal', 'snap', 'predict', 'hint'].includes(key)) {
+      if (key === 'snap') {
+        snap = !snap;
+        if (!snap) guide = false;
+      } else if (key === 'predict') {
+        predict = !predict;
+        forecast = null;
+        assist.show(null);
+      } else if (key === 'hint') {
+        guide = !guide;
+        if (guide) {
+          lock = 'free';
+          snap = true;
+        }
+      } else {
+        lock = key;
+        guide = false;
+        if (!immersive() && key !== 'free') action(key === 'vertical' ? 'Front' : 'Top');
+      }
+      note = '';
+      confirm = '';
+      report();
+      return;
+    }
+    const slot = /^slot[0-2]$/.test(key) ? Number(key.at(-1)) : -1;
+    const answerLevel =
+      key.startsWith('answer-') && Object.hasOwn(levels, key.slice(7)) ? levels[key.slice(7)] : null;
+    if (
+      ['machine', 'sandbox', 'clear'].includes(key) ||
+      Object.hasOwn(levels, key) ||
+      answerLevel ||
+      slot >= 0
+    ) {
+      if (slot >= 0 && (online || level || !['save', 'load'].includes(menu))) return;
+      const saving = slot >= 0 && menu === 'save';
+      if (key === 'sandbox' && !level) {
+        menu = '';
+        report();
+        return;
+      }
+      if (
+        (saving ? slots[slot] != null : answerLevel || online || level || parts.length > 1) &&
+        (confirm !== key || performance.now() > confirmTime)
+      ) {
         confirm = key;
         confirmTime = performance.now() + 3500;
-        notice('Press ' + (key === 'machine' ? 'Example' : 'Clear') + ' again to replace the layout', 3500);
+        notice(
+          'Press again to confirm ' +
+            (answerLevel?.name || levels[key]?.name || (slot >= 0 ? menu + ' ' + (slot + 1) : key)),
+          3500
+        );
         report();
         return;
       }
       confirm = '';
       note = '';
+      if (saving) {
+        try {
+          localStorage.setItem(slotKey(slot), JSON.stringify(parts));
+          slots[slot] = parts.length;
+          notice('Saved in slot ' + (slot + 1));
+        } catch {
+          notice('Could not save');
+        }
+        menu = '';
+        report();
+        return;
+      }
       choose('wood');
-      send({ type: 'preset', name: key });
+      send(
+        slot < 0
+          ? { type: 'preset', name: key }
+          : { type: 'preset', name: 'load', parts: fetchLocal(slotKey(slot)) }
+      );
+      if (level && inventory[tool] == null) choose(Object.keys(inventory)[0]);
+      report();
       return;
     }
+    if (inventory && Object.hasOwn(PARTS, key) && !inventory[key]) return;
     confirm = '';
     note = '';
     if (key === 'parts' || key === 'active' || key === 'view' || key === 'fold') {
       const page = key === 'active' ? 'parts' : key;
       menu = menu === page ? '' : page;
     } else if (key === 'back') {
-      menu = '';
+      menu = menu === 'answers' ? 'levels' : ['levels', 'room', 'save', 'load'].includes(menu) ? 'work' : '';
       selectedId = '';
       selection();
     } else if (key === 'next' || key === 'prev') group = (group + (key === 'next' ? 1 : 3)) % 4;
@@ -524,6 +827,7 @@ export const init = async (model) => {
     let found = null,
       best = Infinity;
     for (const s of parts) {
+      if (lockedPart(level, s.id)) continue;
       if (locks[s.id] && locks[s.id] !== who) continue;
       const pts = s.points;
       for (let i = 0; i < pts.length; i++) {
@@ -550,10 +854,68 @@ export const init = async (model) => {
     const t = (value - ray.a[axis]) / ray.d[axis];
     return t > 0 ? add(ray.a, mul(ray.d, t)) : null;
   };
-  // Assist only new vertical drops. Freehand paths and Select edits stay unconstrained.
+  // Project hint targets onto desktop rays. Freehand snaps use world-space distances.
+  function align(p, ray) {
+    let point = p,
+      guide,
+      best = 0.085;
+    if (!snap) return { point };
+    function near(q, g) {
+      if (draft && paths.includes(tool) && dist(q, draft.from) < 0.06) return;
+      const t = ray && g ? cg.dot(sub(q, ray.a), ray.d) : 0;
+      const gap = dist(q, t > 0 ? add(ray.a, mul(ray.d, t)) : p);
+      if (gap < (g ? 0.12 : best) && (!guide || gap < best)) {
+        point = q;
+        best = gap;
+        guide = g;
+      }
+    }
+    if (!draft) for (const g of guideParts) near(g.points[0], g);
+    if (guide) return { point, guide };
+    if (!paths.includes(tool)) return { point };
+    for (const s of parts) {
+      const o = s.points[0],
+        yaw = s.yaw || 0;
+      if (tool === 'domino') {
+        if (s.material === 'lever') near(offset(o, yaw, 0.265, 0.09));
+        if (s.material === 'gate') near(offset(o, yaw, -0.1, 0.03));
+      } else {
+        if (['wood', 'rubber'].includes(s.material)) {
+          near(o);
+          near(s.points.at(-1));
+        }
+        if (s.material === 'funnel') near(add(o, [0, 0.09, 0]));
+      }
+    }
+    return { point };
+  }
+  // Bound work per display frame. Each preview owns a separate simulation.
+  function prediction(now) {
+    if (!predict || !draft || present || playing) return;
+    if (!forecast) {
+      if (now - lastForecast < 150) return;
+      const part = draft.part;
+      const trial = build([...parts.filter((p) => p.id !== part.id), part], level);
+      forecast = { trial, points: [] };
+      lastForecast = now;
+    }
+    const { trial, points } = forecast;
+    const start = performance.now();
+    for (let i = 0; i < 42 && performance.now() - start < 1.4; i++) {
+      advance(trial);
+      if (trial.tick % 8 === 0) points.push(trial.balls[0].p.slice());
+      if (trial.done || trial.tick >= 384 || trial.balls[0].held || trial.balls[0].rest) {
+        assist.show(points);
+        forecast = null;
+        break;
+      }
+    }
+  }
+
   function aimDrop(p) {
     target.identity().move(0, -20, 0);
-    if (!immersive() || (tool !== 'launcher' && tool !== 'mass') || playing || !validPoint(p)) return p;
+    if (!snap || !immersive() || (tool !== 'launcher' && tool !== 'mass') || playing || !validPoint(p))
+      return p;
     let aim,
       best = 0.075;
     const consider = (x, y, z) => {
@@ -580,7 +942,13 @@ export const init = async (model) => {
     return [aim[0], p[1], aim[2]];
   }
   function begin(p, source, ray) {
-    if (draft || playing || present || !ready) return;
+    if (showcase) return;
+    if (draft || pending || playing || present || !ready) return;
+    if (inventory && tool !== 'select' && !inventory[tool]) {
+      notice('Out of stock / choose another part');
+      report();
+      return;
+    }
     p = aimDrop(p);
     let hit;
     if (tool === 'select') {
@@ -595,16 +963,24 @@ export const init = async (model) => {
       if (ray) p = planePoint(ray, camera.axis, hit.q[camera.axis]);
     }
     if (!validPoint(p)) return;
+    let match;
+    if (!hit) {
+      const a = align(p, ray);
+      p = a.point;
+      match = a.guide;
+    }
     const part = hit
       ? { ...hit.s, points: hit.s.points.slice() }
       : { material: tool, id: tool === 'launcher' ? 'start' : uid(), points: [p] };
+    if (match?.yaw) part.yaw = match.yaw;
     if (tool === 'launcher') {
       choose('wood');
       notice('Launcher placed');
       change(part);
       return;
     }
-    draft = { source, part, original: hit?.s, index: hit?.index, from: p, version };
+    if (!hit && paths.includes(tool) && lock !== 'free') assist.grid(p, lock === 'vertical' ? 2 : 1);
+    draft = { match, source, part, original: hit?.s, index: hit?.index, from: p, version };
     if (!send({ type: 'grab', id: part.id })) {
       cancel(false);
       return;
@@ -616,12 +992,38 @@ export const init = async (model) => {
     extend(p);
     report();
   }
-  function extend(p) {
+  function extend(p, ray) {
+    if (showcase) return;
     if (!validPoint(p)) return;
     p = aimDrop(p);
+    if (draft && !draft.original) {
+      if (draft.match?.points.length === 2) {
+        const [a, b] = draft.match.points;
+        const d = sub(b, a);
+        const axis = ray ? sub(d, mul(ray.d, cg.dot(d, ray.d))) : d;
+        const v = ray ? sub(ray.a, a) : sub(p, a);
+        const t = clamp(cg.dot(v, axis) / Math.max(0.00001, cg.dot(axis, axis)), 0, 1);
+        p = mix(a, b, t > 0.9 ? 1 : t);
+      } else if (draft.match && dist(p, draft.from) < 0.15) p = draft.from;
+      else if (!draft.match) p = align(p, ray).point;
+      if (paths.includes(tool) && lock !== 'free') {
+        const axis = lock === 'vertical' ? 2 : 1;
+        p = p.slice();
+        p[axis] = draft.from[axis];
+      }
+      if (tool === 'domino' && inventory) {
+        const pts = draft.part.points,
+          prev = pts.at(-1),
+          length = dist(prev, p);
+        const remaining = inventory.domino * 0.09 - 0.00001 - (draft.length || 0);
+        if (length > remaining) p = mix(prev, p, Math.max(0, remaining) / length);
+      }
+    } else if (!draft && tool !== 'select') p = align(p, ray).point;
     pointer = p;
-    broadcast(p);
-    if (!draft) return;
+    if (!draft) {
+      broadcast(p);
+      return;
+    }
     const { part, from, original, index, render } = draft;
     if (original) {
       const delta = sub(p, from),
@@ -638,12 +1040,17 @@ export const init = async (model) => {
       } else part.points = original.points.map((v) => add(v, delta));
     } else if (render) {
       const pts = part.points;
-      if (pts.length < 359 && dist(pts.at(-1), p) > (tool === 'domino' ? 0.009 : 0.035)) pts.push(p);
+      if (pts.length < 359 && dist(pts.at(-1), p) > (tool === 'domino' ? 0.009 : 0.035)) {
+        draft.length = (draft.length || 0) + dist(pts.at(-1), p);
+        pts.push(p);
+      }
+      broadcast(p);
       render(part, p);
       return;
     } else part.points = [p];
     if (draft.last && dist(p, draft.last) < 0.001) return;
     draft.last = p;
+    broadcast(p);
     drawMachine(preview, build([part]));
   }
   function finish() {
@@ -666,7 +1073,16 @@ export const init = async (model) => {
       report();
       return;
     }
+    if (
+      draft.match?.points.length === 2 &&
+      dist(pointer, draft.match.points[1]) < 0.001 &&
+      (!inventory || tool !== 'domino' || tiles(draft.match).length <= inventory.domino)
+    )
+      part.points = draft.match.points.map((q) => q.slice());
     draft = null;
+    assist.grid(null);
+    forecast = null;
+    assist.show(null);
     if (!online) clear(preview);
     else pending = part.id;
     send({ type: 'put', part, version: base });
@@ -689,7 +1105,7 @@ export const init = async (model) => {
       if (draft?.source === hand) extend(handPos(hand));
       if (hand === 'left' && leftDown !== null && performance.now() - leftDown >= 550) {
         leftDown = null;
-        menu = '';
+        if (!showcase) menu = '';
         palette.recenter();
         notice('Tray centered');
         report();
@@ -743,7 +1159,7 @@ export const init = async (model) => {
     const ray = rayFor(e);
     if (!ray) return;
     mouse = { clientX: e.clientX, clientY: e.clientY };
-    if (menu && menu !== 'view') {
+    if (!showcase && menu && menu !== 'view') {
       menu = '';
       report();
     }
@@ -783,7 +1199,8 @@ export const init = async (model) => {
     }
     mouse = { clientX: e.clientX, clientY: e.clientY };
     if (draft) consume(e);
-    extend(planePoint(rayFor(e), camera.axis, draft?.from[camera.axis] ?? camera.plane));
+    const ray = rayFor(e);
+    extend(planePoint(ray, camera.axis, draft?.from[camera.axis] ?? camera.plane), ray);
   }
   const up = (e) => {
     if (orbit) {
@@ -824,7 +1241,7 @@ export const init = async (model) => {
     } else if (k === ' ' && !e.repeat) {
       consume(e);
       action(playing ? 'rewind' : 'launch');
-    } else if (s && !playing && !draft && k.startsWith('Arrow')) {
+    } else if (s && !showcase && !playing && !draft && k.startsWith('Arrow')) {
       consume(e);
       const h = (k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1 : 0) * 0.01,
         v = (k === 'ArrowDown' ? -1 : k === 'ArrowUp' ? 1 : 0) * 0.01;
@@ -909,7 +1326,7 @@ export const init = async (model) => {
       sendDevice();
       cancel();
       if (present) action('present');
-      menu = '';
+      if (!showcase) menu = '';
       report();
     }
     const moved = walk(dt);
@@ -924,6 +1341,17 @@ export const init = async (model) => {
       const id = shortcut;
       shortcut = null;
       action(id);
+    }
+    if (showcase) {
+      const station = demoStations.get(demoPart);
+      if (station && !station.simulation.done) {
+        demoTime += dt;
+        let steps = Math.floor(demoTime / DT);
+        demoTime -= steps * DT;
+        while (steps-- > 0 && !station.simulation.done) advance(station.simulation);
+        station.draw();
+      }
+      return;
     }
     if (confirm && now > confirmTime) {
       confirm = '';
@@ -941,8 +1369,20 @@ export const init = async (model) => {
       refresh();
       if (m.done && inspect) trace(trail, m);
     }
-    if (playing || !immersive() || (tool !== 'launcher' && tool !== 'mass'))
+    if (present || playing || !immersive() || (tool !== 'launcher' && tool !== 'mass'))
       target.identity().move(0, -20, 0);
+    if (playing && m.done && level && !result) {
+      result = serverResult || outcome(level, m);
+      if (result.stars > best[level]) {
+        best[level] = result.stars;
+        try {
+          localStorage.setItem(SAVE + '-stars-' + level, String(result.stars));
+        } catch {}
+      }
+      report();
+    }
+    assist.animate(m, playing, result?.won, now);
+    prediction(now);
     if (pointer && !playing && !present) tip.identity().move(pointer).scale(0.007);
     else tip.identity().move(0, -20, 0).scale(0.001);
     for (const [id, peer] of remote)

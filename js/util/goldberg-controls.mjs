@@ -1,7 +1,79 @@
 import { PARTS } from './goldberg-machine.mjs';
+import { levels } from './goldberg-room.mjs';
+// Shared navigation. Keep the text sent to Clay labels ASCII.
+function sheet(s, xr) {
+  const join = [
+    xr ? 'studio' : 'join',
+    s.room ? (xr ? 'Go solo' : 'Leave room') : xr ? 'Join studio' : 'Join room',
+  ];
+  const hint = ['hint', 'Guide', s.guide];
+  if (s.menu === 'work')
+    return [
+      'Workshop',
+      [
+        ['levels', 'Challenges'],
+        ['sandbox', 'Sandbox', !s.level],
+        ['machine', 'Example'],
+        ['showcase', 'Parts demo', false, !!s.room],
+        ...(!s.room && !s.level
+          ? [
+              ['save', 'Save'],
+              ['load', 'Load'],
+            ]
+          : []),
+        ['room', 'Room'],
+      ],
+    ];
+  if (s.menu === 'levels')
+    return [
+      'Challenges',
+      [
+        ...Object.entries(levels).map(([id, l], i) => [
+          id,
+          i + 1 + ' ' + l.name + (s.best[id] ? ' ' + s.best[id] + '*' : ''),
+          s.level === id,
+        ]),
+        ['answers', 'Reference answers'],
+      ],
+    ];
+  if (s.menu === 'answers')
+    return ['Reference answers', Object.entries(levels).map(([id, level]) => ['answer-' + id, level.name])];
+  if (s.menu === 'room') return ['Room', [join]];
+  if (s.menu === 'save' || s.menu === 'load')
+    return [
+      s.menu === 'save' ? 'Save sandbox' : 'Load sandbox',
+      [
+        ...s.slots.map((n, i) => [
+          'slot' + i,
+          i + 1 + ' / ' + (n == null ? 'Empty' : n + ' parts'),
+          false,
+          s.menu === 'load' && n == null,
+        ]),
+      ],
+    ];
+  if (s.menu === 'tools')
+    return [
+      'Tools',
+      [
+        ['free', 'Free', s.lock === 'free'],
+        ['vertical', 'Vertical', s.lock === 'vertical'],
+        ['horizontal', 'Horizontal', s.lock === 'horizontal'],
+        ['snap', 'Snap', s.snap],
+        ['predict', 'Predict', s.predict],
+        ...(s.level ? [hint] : []),
+        ...(xr ? [['table', 'Bring here']] : []),
+      ],
+    ];
+  if (s.menu === 'parts' && s.level)
+    return [
+      levels[s.level].name,
+      [...Object.entries(s.stock).map(([k, n]) => [k, PARTS[k] + ' x' + n, s.tool === k, n === 0]), hint],
+    ];
+  return null;
+}
 const families = ['Guide', 'Trigger', 'Transfer', 'Finish'];
 // Keep old part IDs readable in saved builds without offering them in the palette.
-const groups = [
+export const groups = [
   ['wood', 'rubber', 'pad', 'funnel'],
   ['launcher', 'domino', 'mass'],
   ['lever', 'gate', 'swing'],
@@ -26,6 +98,7 @@ const icons = [
   'M12 21V11M16 7A4 4 0 1 1 8 7A4 4 0 0 1 16 7',
 ];
 const glyph = {
+  back: 'M19 12H5M11 6L5 12L11 18',
   select: 'M5 3L20 12L13 14L10 21Z',
   parts: 'M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z',
   undo: 'M8 5L3 10L8 15M4 10H14Q21 10 20 16Q19 20 14 20',
@@ -33,21 +106,23 @@ const glyph = {
   rewind: 'M4 4V10H10M5 9A8 8 0 1 1 5 16',
   ...Object.fromEntries(Object.keys(PARTS).map((k, i) => [k, icons[i]])),
 };
-const button = (key, text, active = false) =>
-  `<button data-action="${key}" aria-pressed="${active}">${
+const button = (key, text, active = false, disabled = false) =>
+  `<button ${disabled ? 'disabled' : ''} ${
+    key === 'back' ? 'aria-label="Back" title="Back"' : ''
+  } data-action="${key}" aria-pressed="${active}">${
     glyph[key] ? `<svg viewBox="0 0 24 24"><path d="${glyph[key]}"/></svg>` : ''
   }${text}</button>`;
 const css = `
-:host{position:fixed;inset:0;z-index:7;pointer-events:none;color:#e5eef5;font:14px/1.4 -apple-system,BlinkMacSystemFont,Arial,sans-serif;--mint:#9af2ce;--bg:#132530f7}
-*{box-sizing:border-box}nav,aside,section,footer,article{display:flex;align-items:center;gap:5px;pointer-events:auto}nav,aside,article{background:var(--bg);box-shadow:0 12px 40px #0005,inset 0 0 0 1px #ffffff20;border-radius:19px;padding:7px}
-header{position:absolute;top:22px;left:24px;display:flex;align-items:center;gap:12px}strong{font-size:18px;letter-spacing:-.5px}em{font:600 11px monospace;letter-spacing:1px;color:var(--mint);font-style:normal}
-footer{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);flex-direction:column;gap:10px;max-width:97vw}
-section{position:absolute;left:24px;top:82px;flex-direction:column;align-items:flex-start}section button,header button{background:#172b37df;pointer-events:auto}
-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:transparent;border:none;color:#ccdbe6;border-radius:12px;font:inherit;font-weight:550;padding:0 14px;min-height:43px;white-space:nowrap;cursor:pointer}
-button:hover{background:#ffffff18;color:white}button[aria-pressed=true]{background:#284743;color:var(--mint)}button[data-action=launch],button[data-action=rewind]{background:var(--mint);color:#102b29;padding:0 23px}button[data-action=rewind]{background:#ffbb88}
+:host{position:fixed;inset:0;z-index:7;pointer-events:none;color:#fff2de;font:14px/1.4 -apple-system,BlinkMacSystemFont,Arial,sans-serif;--accent:#f5c681;--bg:#171b20;--button:#282b30}
+*{box-sizing:border-box}nav,aside,section,footer,article{display:flex;align-items:center;gap:5px;pointer-events:auto}nav,aside,article{background:var(--bg);border:1px solid #393737;border-radius:12px;padding:7px}
+header{position:absolute;top:22px;left:24px;display:flex;align-items:center;gap:12px}strong{font-size:18px;letter-spacing:-.5px}em{font:600 11px monospace;letter-spacing:1px;color:var(--accent);font-style:normal}
+aside{max-width:92vw}footer{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);flex-direction:column;gap:10px;max-width:97vw}
+section{position:absolute;left:24px;top:82px;flex-direction:column;align-items:flex-start}header button{pointer-events:auto}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:var(--button);border:1px solid transparent;color:inherit;border-radius:7px;font:inherit;font-weight:550;padding:0 14px;min-height:43px;white-space:nowrap;cursor:pointer}
+button:disabled{opacity:.38;cursor:default}button:not(:disabled):hover,button:focus-visible{border-color:var(--accent);background:#3b3733}button[aria-pressed=true],button[data-action=launch],button[data-action=rewind]{background:#493923;color:#fff2de}button[data-action=launch],button[data-action=rewind]{padding:0 23px}
 svg{height:19px;width:19px;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;fill:none}
-output{background:#0c1c26eb;color:#cae2e8;border-radius:12px;padding:7px 15px;text-align:center;font-size:13px;pointer-events:none}
-aside{flex-direction:column;padding:12px;gap:10px}aside div{display:flex;gap:5px;flex-wrap:wrap;justify-content:center}aside .cards button{background:#233c49;min-width:104px;min-height:86px;flex-direction:column}aside .cards button:hover{background:#345563}aside svg{height:30px;width:30px;color:#ffcc85}article{flex-wrap:wrap;justify-content:center}input{accent-color:var(--mint);width:140px}small{color:#b9d2df;padding:0 7px}.back{position:absolute;right:20px;bottom:20px;pointer-events:auto;background:#132530;opacity:.42}.back:hover{opacity:1}
+output{background:var(--bg);color:#fff2de;border-radius:7px;padding:7px 15px;text-align:center;font-size:13px;pointer-events:none}
+aside{flex-direction:column;padding:12px;gap:10px}aside div{display:flex;gap:5px;flex-wrap:wrap;justify-content:center}aside .cards button{min-width:104px;min-height:60px;flex-direction:column}aside .pane-heading{align-self:stretch;justify-content:flex-start;align-items:center}button[data-action=back]{min-width:38px;min-height:34px;padding:0 8px}aside .cards svg{color:var(--accent)}article{flex-wrap:wrap;justify-content:center}input{accent-color:var(--accent);width:140px}small{color:inherit;padding:0 7px}.back{position:absolute;right:20px;bottom:20px;pointer-events:auto}
 @media(max-width:700px){header{left:8px;gap:3px;top:7px}strong{font-size:13px}button{font-size:12px;padding:0 7px;min-height:35px}button svg{width:15px}nav{flex-wrap:wrap;justify-content:center}footer{width:98vw;bottom:8px}section{left:7px;top:57px}aside .cards button{min-width:72px}header em{display:none}}
 `;
 export const adjustKey = (s) =>
@@ -118,12 +193,14 @@ export function controls(action) {
       axis,
       inspect,
       mode,
+      state.extra,
     ]);
     if (prev === signature) return;
     prev = signature;
+    const back = b('back', '');
     const param = adjustKey(selected);
     const properties = selected
-      ? `<article><small>${PARTS[selected.material]}</small>${b('move', 'Move', mode === 'move')}${b(
+      ? `<article>${back}<small>${PARTS[selected.material]}</small>${b('move', 'Move', mode === 'move')}${b(
           'bend',
           'Bend',
           mode === 'bend'
@@ -145,17 +222,25 @@ export function controls(action) {
       : '';
     let panel = '';
     if (menu === 'parts')
-      panel = `<aside><div>${families
+      panel = `<aside><div class="pane-heading">${back}<small>Parts</small></div><div>${families
         .map((x, i) => b('family' + i, x, group === i))
         .join('')}</div><div class="cards">${groups[group]
         .map((k) => b(k, PARTS[k], k === tool))
         .join('')}</div></aside>`;
-    if (menu === 'work')
+    const page = sheet(state, false);
+    if (page)
       panel =
-        '<article>' + b('machine', 'Example') + b('join', room ? 'Leave room' : 'Join room') + '</article>';
+        '<aside><div class="pane-heading">' +
+        back +
+        '<small>' +
+        page[0] +
+        '</small></div><div class="cards">' +
+        page[1].map((item) => b(...item)).join('') +
+        '</div></aside>';
     if (menu === 'view')
       panel =
         '<article>' +
+        back +
         ['3D', 'Front', 'Top', 'Side'].map((x) => b(x, x, view === x)).join('') +
         b('zoomIn', '＋') +
         b('zoomOut', '−') +
@@ -167,29 +252,49 @@ export function controls(action) {
     body.innerHTML = present
       ? '<button class="back" data-action="present">Exit view</button>'
       : `
-    <header><strong>Spatial Goldberg</strong><em>${room ? room + ' / ' + peers : 'SOLO'}</em>${b(
-          'work',
-          'Workshop',
-          menu === 'work'
-        )}${b('present', 'Present')}</header>
+    <header><strong>Chainworks</strong><em>${
+      state.showcase ? 'PARTS DEMO' : room ? room + ' / ' + peers : 'SOLO'
+    }</em>${
+          state.showcase
+            ? b('exitShowcase', 'Exit demo')
+            : b('work', 'Workshop', ['work', 'room', 'levels', 'answers', 'save', 'load'].includes(menu))
+        }${state.showcase ? '' : b('present', 'Present')}</header>
     ${
-      playing
+      playing || state.showcase
         ? ''
         : '<section>' +
           b('view', view + ' view', menu === 'view') +
-          b('launcher', 'Start ball', tool === 'launcher') +
+          b('tools', 'Tools', menu === 'tools') +
+          (!state.level ? b('launcher', 'Set launcher', tool === 'launcher') : '') +
           b('clear', 'Clear') +
           '</section>'
     }
-    <footer>${playing ? '' : panel || properties}<output class="hint"></output><nav>
+    <footer>${
+      state.result
+        ? '<article><strong>' +
+          ((state.result.won ? 'Level complete ' : 'Try again ') + '★'.repeat(state.result.stars)) +
+          '</strong> ' +
+          state.result.message +
+          (state.result.won && state.host
+            ? b('nextLevel', state.level === 'double' ? 'Sandbox' : 'Next level')
+            : '') +
+          '</article>'
+        : playing
+        ? ''
+        : panel || properties
+    }<output class="hint"></output><nav>
     ${
-      playing
+      state.showcase
+        ? menu === 'parts'
+          ? b('demoReplay', 'Replay', false, !state.demoPart)
+          : b('parts', 'Parts')
+        : playing
         ? b('inspect', 'Trace', inspect) + b('rewind', 'Reset')
         : b('select', 'Select', tool === 'select') +
           b('parts', 'Parts', menu === 'parts') +
           b('active', name, tool !== 'select') +
           b('undo', 'Undo') +
-          b('launch', 'Run')
+          b('launch', state.runLabel, state.voted)
     }
     </nav></footer>`;
     body
@@ -219,10 +324,14 @@ export function controls(action) {
 export const immersive = () => window.isXR?.() ?? !!window.vr;
 export function tray(model, cg, label, localHead, handPoint, handRay, action) {
   const root = model.add(),
-    mint = [0.41, 0.97, 0.77],
-    gold = [1, 0.69, 0.28],
-    ink = [0.026, 0.066, 0.096],
-    white = [0.91, 0.97, 1];
+    brass = [1, 0.76, 0.45],
+    charcoal = [0.029, 0.027, 0.025],
+    outline = [0.52, 0.45, 0.37],
+    muted = [0.35, 0.31, 0.27],
+    cream = [1, 0.94, 0.84];
+  // Give the ink a tiny depth offset from the shared surface to avoid z-fighting.
+  const outlineZ = 0.0006,
+    labelZ = 0.0012;
   let buttons = [],
     key = '',
     visible = false,
@@ -232,16 +341,43 @@ export function tray(model, cg, label, localHead, handPoint, handRay, action) {
     low = -0.09,
     pending = null;
   // Allocate once, including the largest edit page. No mesh creation in input callbacks.
-  const backing = root.add('cube').color(ink);
-  root.add('cube').move(0, 0.103, 0.006).scale(0.032, 0.002, 0.002).color(gold);
-  const heading = label(root, ' ', [0, 0.076, 0.008], 0.009, white);
-  status = label(root, ' ', [0, 0, 0.007], 0.0073, mint);
+  const backing = root.add('square').color(charcoal).dull();
+  root.add('square').move(0, 0.103, outlineZ).scale(0.032, 0.001, 1).color(outline).dull();
+  // Clay's fixed-width font stores dark glyphs on an opaque white atlas.
+  const lettering = (x, y, size) =>
+    label(root, ' ', [x, y, labelZ], size, cream).dull().flag('uTransparentTexture');
+  const heading = lettering(0, 0.076, 0.009);
+  status = lettering(0, 0, 0.0073);
+  function makeOutline(halfWidth, halfHeight) {
+    const frame = root.add().dull();
+    const halfStroke = 0.00045;
+    for (const side of [-1, 1]) {
+      frame
+        .add('square')
+        .move(0, side * (halfHeight - halfStroke), 0)
+        .scale(halfWidth, halfStroke, 1);
+      frame
+        .add('square')
+        .move(side * (halfWidth - halfStroke), 0, 0)
+        .scale(halfStroke, halfHeight - 2 * halfStroke, 1);
+    }
+    return frame;
+  }
+  const back = {
+    id: 'back',
+    x: -0.145,
+    y: 0.076,
+    frame: makeOutline(0.025, 0.017),
+    text: lettering(0, 0, 0.009),
+    edge: outline,
+  };
+  let canGoBack = false;
   const slots = Array.from({ length: 12 }, (_, i) => {
     const x = ((i % 3) - 1) * 0.117,
       y = 0.019 - Math.floor(i / 3) * 0.054;
-    const part = root.add('cube').move(x, y, 0.009).scale(0.054, 0.023, 0.004);
-    const text = label(root, ' ', [x, y, 0.015], 0.0086, white);
-    return { x, y, part, text };
+    const frame = makeOutline(0.054, 0.023);
+    const text = lettering(x, y, 0.0086);
+    return { x, y, frame, text };
   });
   root.move(0, -100, 0);
   let feedback = '';
@@ -282,41 +418,37 @@ export function tray(model, cg, label, localHead, handPoint, handRay, action) {
       s.confirm,
       s.room,
       s.inspect,
+      s.extra,
       field && selected[field],
     ].join('/');
     if (key !== sig) {
       key = sig;
 
       const folded = s.menu === 'fold',
-        run = s.playing ? ['rewind', 'Reset'] : ['launch', 'Run'];
+        run = s.playing ? ['rewind', 'Reset'] : ['launch', s.runLabel, s.voted];
       let title = PARTS[s.tool] || 'Select';
+      if (s.level) title = levels[s.level].name + ' / ' + title;
       let list = [
         ['select', 'Select'],
         ['parts', 'Parts'],
         run,
         ['undo', 'Undo'],
-        ['work', 'Workshop'],
-        ['launcher', 'Start ball'],
-        ['table', 'Bring here'],
+        ['tools', 'Tools'],
         ['clear', 'Clear'],
+        ['work', 'Workshop'],
+        ...(!s.level ? [['launcher', 'Set launcher']] : []),
         ['fold', 'Hide'],
       ];
-      if (s.menu === 'parts') {
+      const page = sheet(s, true);
+      if (page) [title, list] = page;
+      else if (s.menu === 'parts') {
         title = families[s.group] + '   ' + (s.group + 1) + '/4';
         list = [
           ['prev', '< Prev'],
           ['next', 'Next >'],
           run,
           ...groups[s.group].map((k) => [k, PARTS[k]]),
-          ['back', 'Done'],
           ['fold', 'Hide'],
-        ];
-      } else if (s.menu === 'work') {
-        title = 'Workshop';
-        list = [
-          ['machine', 'Example'],
-          ['studio', s.room ? 'Go solo' : 'Join studio'],
-          ['back', 'Done'],
         ];
       } else if (selected) {
         title = PARTS[selected.material];
@@ -348,53 +480,90 @@ export function tray(model, cg, label, localHead, handPoint, handRay, action) {
                 ['copy', 'Copy'],
                 ['delete', 'Delete'],
               ]),
-          ['back', 'Done'],
         ];
       }
       if (folded) list = [['back', 'Tools'], ['undo', 'Undo'], run];
+      if (s.showcase) {
+        title = s.menu === 'parts' ? families[s.group] + ' / Parts demo' : 'Parts demo';
+        list =
+          s.menu === 'parts'
+            ? [
+                ['prev', '< Prev'],
+                ['next', 'Next >'],
+                ['demoReplay', 'Replay', false, !s.demoPart],
+                ...groups[s.group].map((id) => [id, PARTS[id], id === s.demoPart]),
+                ['exitShowcase', 'Exit demo'],
+              ]
+            : [
+                ['parts', 'Parts'],
+                ['exitShowcase', 'Exit demo'],
+              ];
+      }
       if (s.playing) {
         list = [['inspect', 'Trace'], ['table', 'Bring here'], run];
         title = 'Playback';
+        if (s.result) {
+          title = (s.result.won ? 'Level complete  ' : 'Try again  ') + '* '.repeat(s.result.stars);
+          if (s.result.won && s.host)
+            list[1] = ['nextLevel', s.level === 'double' ? 'Sandbox' : 'Next level'];
+        }
       }
       const rows = Math.ceil(list.length / 3);
       low = 0.019 - 0.054 * (rows - 1) - 0.061;
+      canGoBack = !s.showcase && !s.playing && !folded && !!(s.menu || selected);
+      back.hot = false;
+      if (canGoBack) {
+        back.frame.identity().move(back.x, back.y, outlineZ).color(back.edge);
+        back.text.identity().move(back.x, back.y, labelZ).scale(0.009).info('<-');
+      } else {
+        back.frame.identity().move(0, -100, 0);
+        back.text.info(' ').identity().move(0, -100, 0);
+      }
       backing
         .identity()
         .move(0, (top + low) / 2, 0)
-        .scale(0.183, (top - low) / 2, 0.004);
-      heading.info(title);
+        .scale(0.183, (top - low) / 2, 1);
+      heading
+        .identity()
+        .move(canGoBack ? 0.024 : 0, 0.076, labelZ)
+        .scale(Math.min(0.009, (canGoBack ? 0.22 : 0.27) / title.length))
+        .info(title);
       status
         .identity()
-        .move(0, low + 0.019, 0.007)
+        .move(0, low + 0.019, labelZ)
         .scale(0.0073);
       buttons = slots.slice(0, list.length);
+      if (canGoBack) buttons.push(back);
       slots.forEach((slot, i) => {
-        const { part, text, x, y } = slot;
+        const { frame, text, x, y } = slot;
         slot.hot = false;
         if (!list[i]) {
-          part.identity().move(0, -100, 0).scale(0.001);
+          frame.identity().move(0, -100, 0);
           text.info(' ').identity().move(0, -100, 0).scale(0.001);
           return;
         }
-        const [id, name] = list[i];
+        const [id, name, on, disabled] = list[i];
         const main = id === 'launch' || id === 'rewind';
-        const active = id === s.tool || id === s.mode || (id === 'inspect' && s.inspect);
-        slot.id = id;
-        slot.base = main ? (s.playing ? gold : mint) : active ? [0.08, 0.39, 0.33] : [0.082, 0.165, 0.212];
-        slot.ink = main ? ink : white;
-        part.identity().move(x, y, 0.009).scale(0.054, 0.023, 0.004).color(slot.base);
+        const active = on || id === s.tool || id === s.mode || (id === 'inspect' && s.inspect);
+        slot.id = disabled ? null : id;
+        slot.edge = disabled ? muted : main || active ? brass : outline;
+        frame.identity().move(x, y, outlineZ).color(slot.edge);
         text
           .identity()
-          .move(x, y, 0.015)
+          .move(x, y, labelZ)
           .scale(Math.min(0.0098, 0.096 / name.length))
           .info(name)
-          .color(slot.ink);
+          .color(disabled ? outline : cream);
       });
     }
     const next = (s.confirm ? 'Press again / ' + s.confirm : s.feedback || ' ').slice(0, 44);
     if (next !== feedback) {
       feedback = next;
-      status.info(next);
+      status
+        .identity()
+        .move(0, low + 0.019, labelZ)
+        .scale(Math.min(0.0073, 0.29 / next.length))
+        .info(next);
     }
   }
   function pathsForBend(s) {
@@ -406,17 +575,18 @@ export function tray(model, cg, label, localHead, handPoint, handRay, action) {
       touch = cg.mTransform(inv, handPoint(model, hand));
     const inside = (p) => Math.abs(p[0]) < 0.184 && p[1] >= low && p[1] <= top;
     let p;
-    if (inside(touch) && Math.abs(touch[2] - 0.015) < 0.05) p = touch;
+    if (inside(touch) && Math.abs(touch[2] - labelZ) < 0.05) p = touch;
     else if (!window.handtracking) {
       const ray = handRay(model, hand);
       if (!ray) return null;
       const a = cg.mTransform(inv, ray.origin),
         b = cg.mTransform(inv, cg.add(ray.origin, ray.direction)),
-        t = (0.015 - a[2]) / (b[2] - a[2]);
+        t = (labelZ - a[2]) / (b[2] - a[2]);
       if (!Number.isFinite(t) || t < 0) return null;
       p = cg.mix(a, b, t);
     }
     if (!p || !inside(p)) return null;
+    if (canGoBack && Math.abs(p[0] - back.x) < 0.029 && Math.abs(p[1] - back.y) < 0.021) return back;
     if (p[1] > 0.049) return { grip: p };
     return buttons.find((b) => Math.abs(b.x - p[0]) < 0.056 && Math.abs(b.y - p[1]) < 0.025) || {};
   }
@@ -456,11 +626,10 @@ export function tray(model, cg, label, localHead, handPoint, handRay, action) {
       const a = hit('right'),
         b = hit('left');
       for (const k of buttons) {
-        const hot = k === a || k === b;
+        const hot = !!k.id && (k === a || k === b);
         if (k.hot === hot) continue;
         k.hot = hot;
-        k.part.color(hot ? [0.18, 0.43, 0.46] : k.base);
-        k.text.color(hot ? gold : k.ink);
+        k.frame.color(hot ? cream : k.edge);
       }
       // The course calls inputEvents.update() before its animation error boundary.
       // Consume a captured command once inside the frame, never during picking.

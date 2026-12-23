@@ -1,3 +1,5 @@
+import { barrier } from './goldberg-machine.mjs';
+import { lockedPart } from './goldberg-room.mjs';
 import { offset, add, mix, dist, build, trackPoints, reaches } from './goldberg-machine.mjs';
 import { segmentFrame, RADIUS } from './goldberg-physics.mjs';
 const maple = [0.86, 0.57, 0.3],
@@ -27,6 +29,12 @@ const box = (root, p, size, c, form = 'cube') =>
     .color(c);
 const rod = (root, a, b, r, c) => root.add('tubeZ').placeLimb(a, b, r).color(c);
 export function stage(root) {
+  box(root, [0, 0.374, -1.8], [1.59, 0.009, 0.845], brass);
+  for (const x of [-1.34, 1.34])
+    for (const z of [-2.4, -1.2]) {
+      box(root, [x, 0.19, z], [0.065, 0.19, 0.065], ink);
+      box(root, [x, 0.033, z], [0.069, 0.008, 0.069], brass);
+    }
   box(root, [0, 0.41, -1.8], [1.58, 0.042, 0.83], ink);
   box(root, [0, 0.455, -1.8], [1.56, 0.006, 0.815], ocean);
   box(root, [0, 0.411, -0.968], [1.535, 0.002, 0.002], brass);
@@ -228,6 +236,20 @@ export function drawMachine(root, m, assembled = false) {
     const fn = device(root, d);
     if (fn) update.push(fn);
   }
+  // A tabletop projection gives depth cues without shadow maps or extra render passes.
+  if (assembled)
+    for (const b of [...m.balls, ...m.weights]) {
+      const shadow = root.add('tubeY').color([0.047, 0.12, 0.16]).opacity(1).dull();
+      update.push(() => {
+        const [x, y, z] = b.p;
+        if (y < 0.462 || Math.abs(x) > 1.51 || Math.abs(z + 1.8) > 0.75) {
+          shadow.identity().move(0, -20, 0).scale(0.0001);
+          return;
+        }
+        const r = 0.031 + Math.min(0.024, (y - 0.46) * 0.016);
+        shadow.identity().move(x, 0.4625, z).scale(r, 0.00065, r);
+      });
+    }
   for (const b of m.balls) {
     const n = root.add('sphere').color(red);
     update.push(() => n.identity().move(b.p).scale(RADIUS));
@@ -288,4 +310,114 @@ export function trace(root, m) {
   clear(root);
   for (const { p } of m.trace) box(root, p, [0.006, 0.006, 0.006], mint, 'sphere');
   if (m.events.length) box(root, m.events.at(-1).p, [0.057, 0.057, 0.014], brass, 'ringZ');
+}
+
+// These helpers live outside the simulation tree, so testing a machine never rebuilds it.
+export function challengeView(root, level, parts, guides, locks, who) {
+  clear(root);
+  if (level === 'wall') {
+    const { center, half } = barrier;
+    box(root, center, half, ocean);
+    for (const sign of [-1, 1]) {
+      box(root, add(center, [0, 0, sign * half[2]]), [half[0] + 0.003, half[1], 0.006], ink);
+      for (let j = -5; j <= 5; j++)
+        box(root, add(center, [0, j * 0.128, sign * (half[2] + 0.009)]), [0.068, 0.002, 0.002], steel);
+    }
+    box(root, add(center, [0, half[1], 0]), [half[0] + 0.004, 0.006, half[2] + 0.01], brass);
+  }
+  const marks = root.add();
+  for (const s of parts) {
+    const p = s.points[0],
+      owner = locks[s.id];
+    if (owner && owner !== who) {
+      for (const q of [p, s.points.at(-1)]) box(marks, q, [0.1, 0.1, 0.01], playerTint(owner), 'ringZ');
+    }
+    if (!lockedPart(level, s.id)) continue;
+    const tag = marks.add().move(add(p, [0, 0.118, 0.08]));
+    box(tag, [0, 0.017, 0], [0.013, 0.014, 0.004], brass, 'ringZ');
+    box(tag, [0, 0, 0], [0.021, 0.014, 0.007], brass);
+    box(tag, [0, 0, 0.008], [0.003, 0.007, 0.001], ink);
+  }
+  for (const s of guides) {
+    const [a, b] = s.points;
+    box(marks, a, [0.021, 0.021, 0.021], mint, 'sphere');
+    if (b) {
+      box(marks, b, [0.024, 0.024, 0.024], brass, 'sphere');
+      for (let i = 1; i < 12; i++) box(marks, mix(a, b, i / 12), [0.005, 0.005, 0.005], mint, 'sphere');
+    }
+  }
+  return marks;
+}
+export function playerTint(id) {
+  return (
+    [mint, [1, 0.52, 0.22], [0.72, 0.54, 1], [0.36, 0.72, 1]][(parseInt(id.slice(1), 10) - 1) % 4] || mint
+  );
+}
+export function assistView(world) {
+  const grid = world.add(),
+    path = world.add(),
+    fire = world.add(),
+    ping = world.add('ringZ').color(brass);
+  const hide = (n) => n.identity().move(0, -20, 0).scale(0.0001);
+  for (let i = -6; i <= 6; i++) {
+    box(grid, [0.1 * i, 0, 0], [0.0007, 0.6, 0.0007], steel);
+    box(grid, [0, 0.1 * i, 0], [0.6, 0.0007, 0.0007], steel);
+  }
+  const dots = Array.from({ length: 48 }, () => path.add('sphere').color(mint));
+  const sparks = Array.from({ length: 26 }, (_, i) => fire.add('cube').color([mint, brass, ivory][i % 3]));
+  for (const n of [grid, path, fire, ping]) hide(n);
+  let lastEvent, start;
+  return {
+    grid(p, axis) {
+      if (!p) return hide(grid);
+      grid
+        .identity()
+        .move(p)
+        .turnX(axis === 1 ? Math.PI / 2 : 0);
+    },
+    show(points) {
+      if (!points?.length) return hide(path);
+      path.identity();
+      dots.forEach((d, i) => {
+        if (i >= points.length) hide(d);
+        else
+          d.identity()
+            .move(points[i])
+            .scale(0.008)
+            .color(points[i][1] < 0.46 ? red : mint);
+      });
+    },
+    animate(m, playing, won, now) {
+      const e = playing && m.events.at(-1);
+      if (e && m.tick - e.tick < 52) {
+        const t = (m.tick - e.tick) / 52;
+        ping
+          .identity()
+          .move(e.p)
+          .scale(0.045 + 0.09 * t, 0.045 + 0.09 * t, 0.009 * (1 - t));
+      } else if (lastEvent) hide(ping);
+      lastEvent = e && m.tick - e.tick < 52;
+      if (!won) {
+        if (start != null) hide(fire);
+        start = null;
+        return;
+      }
+      start ??= now;
+      const t = (now - start) / 1000;
+      if (t > 1.3) {
+        hide(fire);
+        return;
+      }
+      fire.identity().move(m.devices.find((d) => d.material === 'flag').p);
+      sparks.forEach((s, i) => {
+        const a = i * 2.4,
+          v = 0.26 + 0.13 * (i % 5);
+        s.identity()
+          .move(v * Math.cos(a) * t, 0.22 + (1.1 + (i % 4) * 0.36) * t - 2 * t * t, v * Math.sin(a) * t)
+          .turnX(a + t * 6)
+          .turnY(i + t * 7)
+          .scale(0.011, 0.019, 0.003);
+      });
+    },
+  };
 }

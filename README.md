@@ -2,6 +2,12 @@
 
 Software for CSCI-GA.3033-097 Virtual Reality 2026 Spring.
 
+## Final project · Chainworks
+
+Build a Rube Goldberg machine in VR or on desktop, then solve three challenges alone or with a partner. After setup, run `npm start`, open [the course menu](http://localhost:2026/) and select **final-goldberg**.
+
+[Project write-up](doc/final-goldberg.md) · [English guide](final/goldberg-guide-en.md) · [中文指南](final/goldberg-guide-zh.md) · [Live demo script](final/chainworks-demo.md)
+
 # How to setup the environment
 
 install Node.js and npm if you haven't. This project was tested using **Node v18.20.8**; if you run into issues, we recommend switching to this version.

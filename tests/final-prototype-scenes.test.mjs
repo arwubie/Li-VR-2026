@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import * as chrono from '../js/util/chrono-anchor.mjs';
 import * as physics from '../js/util/goldberg-physics.mjs';
 import * as machine from '../js/util/goldberg-machine.mjs';
+import * as showcase from '../js/util/goldberg-showcase.mjs';
 import * as room from '../js/util/goldberg-room.mjs';
 import * as view from '../js/util/goldberg-view.mjs';
 import {prepareSeatCameras,photoProjection} from '../js/util/gaussian-cameras.mjs';
@@ -45,7 +46,8 @@ class Node {
    turnY(a){this.m=cg.mMultiply(this.m,cg.mRotateY(a));return this;}
    turnX(a){this.m=cg.mMultiply(this.m,cg.mRotateX(a));return this;}
    turnZ(a){this.m=cg.mMultiply(this.m,cg.mRotateZ(a));return this;}
-   color(){return this;} opacity(){return this;} placeLimb(){return this;}
+   color(){return this;} dull(){return this;} opacity(value){this.alpha=value;return this;} placeLimb(){return this;}
+   flag(name){this.flags??=new Set();this.flags.add(name);return this;}
    info(value){this.text=value;return this;}
    txtr(slot){this.slot=slot;return this;}
    txtrSrc(slot,url){this.textures??=new Map();this.textures.set(slot,url);return this;}
@@ -68,7 +70,7 @@ async function load(name,stored=new Map()){
       }
       updateOrder(){} dispose(){this.disposed=true;}
    }
-   const env=vm.createContext({...chrono,...physics,...machine,...room,...view,clearTimeout,cg,console,performance:{now:()=>time},Date,Math,
+   const env=vm.createContext({...chrono,...physics,...machine,...room,...view,...showcase,clearTimeout,cg,console,performance:{now:()=>time},Date,Math,
       document:{body,createElement:()=>new Element()},
       inputEvents,lcb:null,rcb:null,canvas,vr:false,
       addEventListener:events.addEventListener.bind(events),removeEventListener:events.removeEventListener.bind(events),
@@ -127,7 +129,7 @@ test('Goldberg builds, launches a real simulation, rewinds and releases listener
    const scene=await load('final-goldberg',new Map([['goldberg-workbench-v1',JSON.stringify([machine.startPart()])]]));scene.frame();
    const content=scene.panel.querySelector('.body');
    const action=name=>content.querySelectorAll('[data-action]').find(b=>b.dataset.action===name).onclick();
-   assert.match(scene.panel.querySelector('output').textContent,/0 笔/);
+   assert.match(scene.panel.querySelector('output').textContent,/0 parts/);
    action('work');
    assert.doesNotMatch(content.html,/data-action="(demo|repair|inspect|pin)"/);
    action('machine');action('launch');
@@ -139,7 +141,7 @@ test('Goldberg builds, launches a real simulation, rewinds and releases listener
    // A right-hand stroke creates a new physical track; left hand starts the test.
    scene.inputEvents.onPress('right');
    scene.inputEvents.pos=()=>[.25,1.1,-1.9];scene.inputEvents.onDrag('right');scene.inputEvents.onRelease('right');scene.frame();
-   assert.match(scene.panel.querySelector('output').textContent,new RegExp(machine.example().length+' 笔'));
+   assert.match(scene.panel.querySelector('output').textContent,new RegExp(machine.example().length+' parts'));
    scene.inputEvents.onPress('left');scene.inputEvents.onRelease('left');scene.frame();
    assert.match(scene.panel.querySelector('output').textContent,/Running/);
    scene.dispose();assert.equal(scene.inputEvents.onPress,scene.original);
@@ -190,13 +192,12 @@ test('theater seat controls and reference photo are real XR scene nodes',async()
 test('Goldberg sandbox launcher, material and undo are usable entirely from XR panel',async()=>{
    const scene=await load('final-goldberg',new Map([['goldberg-workbench-v1',JSON.stringify([machine.startPart()])]]));scene.env.vr=true;scene.frame();
    const tap=text=>{aimAt(scene,text);scene.inputEvents.onPress('right');scene.inputEvents.onRelease('right');scene.frame();scene.env.rcb=null;};
-   tap('Parts');tap('Next >');
    tap('Set launcher');
    scene.inputEvents.pos=()=>[.6,1.8,-.8];scene.inputEvents.onPress('right');scene.frame();
    assert.ok(descendants(scene.model).some(n=>n.text==='Launcher placed'));
    const launcher=descendants(scene.model).find(n=>n.form==='ringY');
    assert.deepEqual(launcher.getGlobalMatrix().slice(12,15),[.6,1.8,-.8]);
-   tap('Parts');tap('Mass');
+   tap('Parts');tap('Next >');tap('Mass');
    scene.inputEvents.pos=()=>[.9,1.4,-.6];scene.inputEvents.onPress('right');scene.inputEvents.onRelease('right');scene.frame();
    assert.equal(JSON.parse(scene.stored.get('goldberg-workbench-v1')).filter(p=>p.material==='mass').length,1);
    aimAt(scene,'Undo');scene.inputEvents.onPress('right');scene.frame();
@@ -256,7 +257,7 @@ test('XR toolbar reuses all scene nodes through 120 controller clicks', async()=
       assert.ok(now.every((node,i)=>node===nodes[i]),text);
    };
    for(let i=0;i<20;i++){
-      click('Parts');click('Next >');click('< Prev');click('Done');click('Run');click('Reset');
+      click('Parts');click('Next >');click('< Prev');click('<-');click('Run');click('Reset');
    }
    scene.dispose();
 });
@@ -277,8 +278,8 @@ test('a lost finger pose during release does not interrupt subsequent input',()=
    assert.equal(hits,2);
 });
 
-test('dedicated Goldberg entry loads shared helpers without an audio context or media playback',()=>{
-   assert.doesNotMatch(source('../final/proposal3.html'),/<audio\b|resonance-audio|omnitone/i);
+test('Goldberg course scene mutes media and dedicated audio helpers skip initialization',()=>{
+   assert.match(source('../js/scenes/final-goldberg.js'),/el\.muted = true/);
    for(const name of ['spatial-audio','stereo-audio','positional-audio']){
       const ctx=vm.createContext({onlyScene:'final-goldberg',addEventListener(){},Gltf2Node:class{},UrlTexture:class{},
          AudioContext:class{constructor(){assert.fail('Unexpected audio context in '+name);}},
@@ -328,7 +329,7 @@ test('Goldberg left stick walks relative to head yaw with a dead zone and leaves
    const scene=await load('final-goldberg');
    const {env,model,inputEvents:input}=scene;
    env.vr=true;env.handtracking=false;scene.frame();
-   const tray=()=>descendants(model).find(n=>n.text==='Start ball').getGlobalMatrix().slice(12,15);
+   const tray=()=>descendants(model).find(n=>n.text==='Tools').getGlobalMatrix().slice(12,15);
    const pos=()=>model.child(0).getMatrix().slice(12,15);
    const before=tray();
    const stick=(x,y)=>{env.joyStickState.left={x,y};scene.frame();};
@@ -340,7 +341,7 @@ test('Goldberg left stick walks relative to head yaw with a dead zone and leaves
    stick(0,-1);assert.ok(pos()[0]>0&&pos()[1]===0&&Math.abs(pos()[2])<1e-7);
    stick(0,0);assert.deepEqual(tray(),before);
    assert.equal(scene.stored.size,0);
-   aimAt(scene,'Start ball');input.onPress('right');input.onRelease('right');scene.frame();
+   aimAt(scene,'Set launcher');input.onPress('right');input.onRelease('right');scene.frame();
    env.rcb=null;
    const hand=[.12,1.36,-.48];input.pos=()=>hand;
    input.onPress('right');input.onRelease('right');scene.frame();
@@ -357,15 +358,29 @@ test('Goldberg keeps Trace in playback, simplifies Workshop and confirms Clear',
       aimAt(scene,text);scene.inputEvents.onPress('right');scene.inputEvents.onRelease('right');
       scene.frame();scene.env.rcb=null;
    };
-   assert.ok(has('Clear')&&!has('Trace'));
+   assert.ok(has('Clear')&&has('Set launcher')&&!has('Trace')&&!has('Room'));
+   const tray=descendants(scene.model).find(n=>n.text==='Run').parent;
+   const squares=descendants(tray).filter(n=>n.form==='square');
+   const surface=squares.filter(n=>Math.abs(n.getMatrix()[0])>.01&&Math.abs(n.getMatrix()[5])>.01);
+   assert.equal(surface.length,1,'Only the shared backing has a filled surface');
+   for(const square of squares.filter(n=>!surface.includes(n)))
+      assert.ok(Math.min(Math.abs(square.getMatrix()[0]),Math.abs(square.getMatrix()[5]))<=.001);
+   assert.ok(descendants(tray).every(n=>n.form!=='cube'));
+   const lettering=descendants(tray).filter(n=>n.form==='label');
+   assert.ok(lettering.length>0&&lettering.every(n=>n.flags?.has('uTransparentTexture')));
+   const tableShadows=descendants(scene.model).filter(n=>n.alpha===1);
+   assert.equal(tableShadows.length,machine.build(machine.example()).balls.length+1);
    click('Workshop');
-   assert.ok(has('Example')&&has('Join studio')&&has('Done'));
+   assert.ok(has('Example')&&has('Challenges')&&has('<-'));
    for(const text of ['Repair','Ramp','Trace','Bring here','Clear'])assert.ok(!has(text));
-   click('Done');click('Parts');
+   click('Room');assert.ok(has('Join studio'));
+   click('<-');assert.ok(has('Example')&&has('Room'));
+   click('<-');assert.ok(has('Set launcher')&&!has('Room'));
+   click('Parts');
    for(const name of ['Marble','Diverter','Pin']){
       click('Next >');assert.ok(!has(name));
    }
-   click('Done');click('Run');click('Trace');click('Reset');
+   click('<-');click('Run');click('Trace');click('Reset');
    assert.ok(!has('Trace'));
    click('Clear');assert.ok(has('Press again / clear'));
    click('Clear');
@@ -403,11 +418,130 @@ test('VR placement centers a start ball above a rail and a weight over a rotated
       input.pos=()=>p;input.onMove('right');input.onPress('right');input.onRelease('right');scene.frame();
       return JSON.parse(scene.stored.get('goldberg-workbench-v1'));
    };
-   click('Start ball');
+   click('Set launcher');
    const start=place([-.94,1.72,-1.74])[0];
    assert.ok(machine.dist(start.points[0],[-.94,1.72,-1.8])<1e-6);
    click('Parts');click('Next >');click('Mass');
    const weight=place([1.47,1.62,-1.76]).at(-1);
    assert.ok(machine.dist(weight.points[0],[1.5,1.62,-1.81])<1e-6);
+   scene.dispose();
+});
+
+test('Chainworks builds all three levels from the VR palette and restores the sandbox',async()=>{
+   const scene=await load('final-goldberg');
+   const {env,model,inputEvents:input}=scene;
+   env.vr=true;scene.frame();
+   const click=text=>{
+      aimAt(scene,text);input.onPress('right');input.onRelease('right');scene.frame();env.rcb=null;
+   };
+   click('Workshop');click('Challenges');click('1 Chain Reaction');click('1 Chain Reaction');
+   assert.ok(!descendants(model).some(n=>n.text==='Set launcher'));
+   for(const [id,l] of Object.entries(room.levels)){
+      click('Parts');click('Guide');click('<-');
+      const left={...l.budget};
+      for(const g of l.guides){
+         click('Parts');click(machine.PARTS[g.material]+' x'+left[g.material]);
+         left[g.material]-=g.material==='domino'?machine.tiles(g).length:1;
+         input.pos=()=>g.points[0];input.onPress('right');
+         for(let j=1;j<=16;j++){
+            input.pos=()=>machine.mix(g.points[0],g.points.at(-1),j/16);
+            input.onDrag('right');scene.frame();
+         }
+         input.onRelease('right');scene.frame();
+      }
+      click('Run');for(let i=0;i<300;i++)scene.frame();
+      const texts=descendants(model).map(n=>n.text).filter(Boolean);
+      assert.ok(texts.some(t=>t.includes('Level complete')),id+' '+texts.join('/'));
+      assert.equal(scene.stored.get('goldberg-workbench-v1-stars-'+id),'3');
+      assert.equal(scene.stored.has('goldberg-workbench-v1'),false);
+      click(id==='double'?'Sandbox':'Next level');
+   }
+   assert.deepEqual(JSON.parse(scene.stored.get('goldberg-workbench-v1')),machine.example());
+   scene.dispose();
+});
+test('Chainworks desktop slots restore edits and switching challenges leaves the saved sandbox intact',async()=>{
+ const scene=await load('final-goldberg');scene.frame();
+ const content=scene.panel.querySelector('.body');
+ const click=id=>content.querySelectorAll('[data-action]').find(b=>b.dataset.action===id).onclick();
+ assert.doesNotMatch(content.html,/data-action="room"/);
+ click('work');click('room');
+ assert.match(content.html,/Join room/);
+ click('back');assert.match(content.html,/Challenges/);
+ click('save');click('slot0');
+ click('clear');click('clear');
+ const get=()=>JSON.parse(scene.stored.get('goldberg-workbench-v1'));
+ assert.equal(get().length,1);
+ click('work');click('load');click('slot0');
+ assert.deepEqual(get(),machine.example());
+ click('work');click('levels');click('double');click('double');
+ click('parts');assert.match(content.html,/Domino x12/);
+ assert.doesNotMatch(content.html,/data-action="launcher"/);
+ assert.deepEqual(get(),machine.example());
+ scene.dispose();
+});
+
+test('Chainworks plane lock constrains only the selected axis and prediction leaves the build unchanged',async()=>{
+   const scene=await load('final-goldberg',new Map([['goldberg-workbench-v1',JSON.stringify([machine.startPart()])]]));
+   const {env,inputEvents:input}=scene;
+   env.vr=true;scene.frame();
+   const click=text=>{
+      aimAt(scene,text);input.onPress('right');input.onRelease('right');scene.frame();env.rcb=null;
+   };
+   for(const [name,axis] of [['Vertical',2],['Horizontal',1],['Free',-1]]){
+      click('Tools');click(name);click('<-');
+      const a=[-.85,1.48,-1.8],b=[-.3,1.22,-1.54];
+      input.pos=()=>a;input.onPress('right');input.pos=()=>b;input.onDrag('right');
+      for(let i=0;i<22;i++)scene.frame();
+      assert.equal(JSON.parse(scene.stored.get('goldberg-workbench-v1')).length,1);
+      assert.ok(descendants(scene.model).some(n=>n.form==='sphere'&&Math.abs(n.getGlobalMatrix()[0]-.008)<1e-6));
+      input.onRelease('right');scene.frame();
+      const part=JSON.parse(scene.stored.get('goldberg-workbench-v1')).at(-1);
+      assert.deepEqual(part.points.at(-1),b.map((v,i)=>i===axis?a[i]:v));
+      click('Undo');
+   }
+   scene.dispose();
+});
+
+test('Chainworks desktop guide projects the second challenge through three depths',async()=>{
+   const scene=await load('final-goldberg');
+   const {env,canvas,events,model}=scene;
+   const projectionMatrix=[1,0,0,0,0,1,0,0,0,0,-1.01,-1,0,0,-.201,0];
+   env.clay.views=[{viewMatrix:cg.mIdentity(),projectionMatrix}];
+   canvas.getBoundingClientRect=()=>({left:0,top:0,width:800,height:600});scene.frame();
+   const click=id=>scene.panel.querySelector('.body').querySelectorAll('[data-action]').find(b=>b.dataset.action===id).onclick();
+   const mouse=(name,p)=>{
+      const h=cg.mTransform(cg.mMultiply(projectionMatrix,model.child(0).getGlobalMatrix()),[...p,1]);
+      events.listeners.get(name)({clientX:400*(1+h[0]/h[3]),clientY:300*(1-h[1]/h[3]),button:0,target:canvas,preventDefault(){},stopImmediatePropagation(){}});
+   };
+   click('work');click('levels');click('wall');click('wall');click('parts');click('hint');click('back');
+   for(const g of room.levels.wall.guides){
+      click('parts');click(g.material);
+      mouse('mousedown',g.points[0]);mouse('mousemove',g.points.at(-1));mouse('mouseup',g.points.at(-1));scene.frame();
+   }
+   click('launch');for(let i=0;i<300;i++)scene.frame();
+   assert.match(scene.panel.querySelector('.body').html,/Level complete ★★★/);
+   scene.dispose();
+});
+
+test('Chainworks VR Parts demo opens an isolated shelf and replays the selected station',async()=>{
+   const initial=machine.example();
+   const scene=await load('final-goldberg',new Map([['goldberg-workbench-v1',JSON.stringify(initial)]]));
+   scene.env.vr=true;scene.frame();
+   const {inputEvents:input,model}=scene;
+   const tray=descendants(model).find(n=>n.text==='Run').parent;
+   const click=text=>{
+      aimAt({...scene,model:tray},text);input.onPress('right');input.onRelease('right');scene.frame();scene.env.rcb=null;
+   };
+   click('Workshop');click('Parts demo');click('Parts');
+   const find=text=>descendants(tray).find(n=>n.text===text);
+   assert.ok(find('Rubber')&&!find('Bucket'));
+   click('Next >');click('Next >');click('Next >');
+   assert.ok(find('Bucket')&&!find('Rubber'));
+   click('Bucket');
+   assert.ok(find('Bucket / Replay to repeat'));
+   for(let i=0;i<75;i++)scene.frame();
+   click('Replay');click('Exit demo');
+   assert.ok(find('Workshop')||find('Example'));
+   assert.deepEqual(JSON.parse(scene.stored.get('goldberg-workbench-v1')),initial);
    scene.dispose();
 });

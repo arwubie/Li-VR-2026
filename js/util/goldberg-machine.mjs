@@ -126,7 +126,8 @@ export function trackPoints(s) {
     t = s.tilt ?? 0.22;
   return [-0.13, 0.13].map((x) => offset(s.points[0], a, x * Math.cos(t), x * Math.sin(t)));
 }
-export function build(parts) {
+export const barrier = { center: [0, 1.23, -1.8], half: [0.095, 0.77, 0.275] };
+export function build(parts, level = '') {
   const tracks = [],
     balls = [],
     devices = [],
@@ -158,6 +159,8 @@ export function build(parts) {
   for (const b of [...balls, ...weights]) b.initial = { p: b.p.slice(), held: !!b.held };
   return {
     parts,
+    wall: level === 'wall',
+    rounded: false,
     tracks,
     segments,
     balls,
@@ -173,6 +176,7 @@ export function build(parts) {
 // Preserve references held by the render nodes, including the ball inside each gate.
 export function resetMachine(m) {
   m.tick = 0;
+  m.rounded = false;
   m.last = 0;
   m.done = false;
   m.events.length = m.trace.length = 0;
@@ -185,7 +189,7 @@ export function resetMachine(m) {
     b.p = b.initial.p.slice();
     b.v = [0, 0, 0];
     b.held = b.initial.held;
-    b.hit = b.rest = false;
+    b.fromBucket = b.hit = b.rest = false;
     b.cup = b.bucket = b.fork = null;
   }
 }
@@ -293,6 +297,19 @@ function moveBody(m, b, mass) {
       if (++d.hits >= 2) trigger(m, d);
     }
   }
+  if (m.wall) {
+    // Resolve against the nearest face of the solid divider, including funnel corrections.
+    const q = sub(b.p, barrier.center);
+    const depth = q.map((x, i) => barrier.half[i] + r - Math.abs(x));
+    const penetration = Math.min(...depth);
+    if (penetration > 0) {
+      const axis = depth.indexOf(penetration),
+        sign = Math.sign(q[axis]) || 1;
+      b.p[axis] += sign * penetration;
+      if (b.v[axis] * sign < 0) b.v[axis] *= -0.15;
+    }
+    if (Math.abs(q[0]) < 0.09 && Math.abs(q[2]) >= barrier.half[2] + r - 0.001) m.rounded = true;
+  }
   strike(m, b.p, r, b.v);
   if (b.p[1] < r || Math.hypot(...b.p) > 16) {
     b.rest = true;
@@ -338,6 +355,7 @@ export function advance(m) {
     if (d.material === 'bucket' && v > 0.78)
       for (const b of m.balls)
         if (b.bucket === d.id) {
+          b.fromBucket = true;
           b.bucket = null;
           b.held = false;
           b.v = mul(dir(d.yaw), 0.8);
